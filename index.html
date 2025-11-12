@@ -1,0 +1,2023 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Feynman Checkerboard – Multi Boards</title>
+  <style>
+    body {
+      background: #111;
+      color: #eee;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      text-align: center;
+      margin: 0;
+      padding: 20px 220px 20px 20px; /* space on right for help panel */
+    }
+    #board-container-1,
+    #board-container-2,
+    #board-container-3,
+    #board-container-4 {
+      margin: 8px auto 20px;
+      width: fit-content;
+    }
+    canvas {
+      background: #fff;
+      border: 2px solid #555;
+      display: block;
+    }
+    canvas.active-board {
+      border-color: #4af;
+      box-shadow: 0 0 10px #4af;
+    }
+    h1 {
+      margin-bottom: 8px;
+    }
+    .board-title {
+      font-size: 13px;
+      opacity: 0.85;
+      margin-top: 12px;
+      margin-bottom: 4px;
+    }
+
+    /* Right-side help panel */
+    #help-panel {
+      position: fixed;
+      right: 10px;
+      top: 10px;
+      width: 250px;
+      background: #181818;
+      border-radius: 8px;
+      border: 1px solid #444;
+      padding: 10px 12px;
+      text-align: left;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    #help-panel h2 {
+      font-size: 14px;
+      margin: 0 0 6px;
+    }
+    #help-panel h3 {
+      font-size: 12px;
+      margin: 6px 0 2px;
+      border-top: 1px solid #333;
+      padding-top: 4px;
+    }
+    .key-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 4px;
+      row-gap: 0;
+      margin-bottom: 4px;
+    }
+    .key {
+      min-width: 18px;
+      padding: 2px 4px;
+      border-radius: 4px;
+      border: 1px solid #555;
+      text-align: center;
+      font-size: 11px;
+      background: #222;
+      flex: 0 0 auto;
+    }
+    .key-label {
+      font-size: 11px;
+      opacity: 0.9;
+      white-space: nowrap;
+      flex: 1 1 auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>Feynman Checkerboard – Interactive Boards</h1>
+
+  <div class="board-title">Board 1: Single checker, manual path.</div>
+  <div id="board-container-1"></div>
+
+  <div class="board-title">Board 2: Many checkers, vector-summed arrows.</div>
+  <div id="board-container-2"></div>
+
+  <div class="board-title">Board 3: Born rule – amplitudes and probabilities.</div>
+  <div id="board-container-3"></div>
+
+  <div class="board-title">Board 4: Born rule with absorbers (double-slit model).</div>
+  <div id="board-container-4"></div>
+
+  <!-- Help panel on the right -->
+  <div id="help-panel">
+    <h2>Controls</h2>
+
+    <div class="key-row">
+      <span class="key">F</span><span class="key-label">next board (scrolls to it)</span>
+    </div>
+
+    <h3>Movement (boards 1–2)</h3>
+    <div class="key-row">
+      <span class="key">A</span><span class="key-label">up-left</span>
+    </div>
+    <div class="key-row">
+      <span class="key">D</span><span class="key-label">up-right</span>
+    </div>
+    <div class="key-row">
+      <span class="key">R</span><span class="key-label">random left/right</span>
+    </div>
+    <div class="key-row">
+      <span class="key">S</span><span class="key-label">undo last move</span>
+    </div>
+    <div class="key-row">
+      <span class="key">W</span><span class="key-label">(board 2) add new checker at start</span>
+    </div>
+
+    <h3>Probabilities (boards 3–4)</h3>
+    <div class="key-row">
+      <span class="key">E</span><span class="key-label">fill current board with |A|²</span>
+    </div>
+    <div class="key-row">
+      <span class="key">Q</span><span class="key-label">finish current square (skip animation)</span>
+    </div>
+
+    <h3>Mouse</h3>
+    <div class="key-row">
+      <span class="key">LMB</span><span class="key-label">focus board / pick square (3–4)</span>
+    </div>
+    <div class="key-row">
+      <span class="key">RMB</span><span class="key-label">(board 4) toggle absorber (black block)</span>
+    </div>
+
+    <h3>Boards</h3>
+    <div>1: Single-path checker.</div>
+    <div>2: Many checkers, vector addition.</div>
+    <div>3: All paths & Born rule.</div>
+    <div>4: Same as 3, but with absorbers (double slit).</div>
+  </div>
+
+  <script>
+    // ====================== Boards 1 & 2 =========================
+    class FeynmanBoard {
+      constructor(containerId, options = {}) {
+        this.cols = options.cols || 25;
+        this.rows = options.rows || 20;
+        this.cellSize = options.cellSize || 36;
+
+        const container = document.getElementById(containerId);
+        this.canvas = document.createElement("canvas");
+        this.canvas.width = this.cols * this.cellSize;
+        this.canvas.height = this.rows * this.cellSize;
+        container.appendChild(this.canvas);
+
+        this.ctx = this.canvas.getContext("2d");
+        this.checkers = [];
+        this.activeCheckerIndex = null;
+        this.isAnimating = false;
+        this.currentAnimation = null;
+        this.startCol = null;
+        this.startRow = null;
+
+        this.draw();
+      }
+
+      addChecker(col, row, opts = {}) {
+        const checker = {
+          col,
+          row,
+          arrowAngle: opts.arrowAngle !== undefined ? opts.arrowAngle : 0,
+          lastDirection: "up-right",
+          pathPoints: [],
+          history: [],
+        };
+
+        const cs = this.cellSize;
+        const center = this.cellCenter(col, row);
+        const outsideX = center.x - 3 * cs;
+        const outsideY = center.y + 3 * cs;
+
+        checker.pathPoints.push({ kind: "pixel", x: outsideX, y: outsideY });
+        checker.pathPoints.push({ kind: "cell", col, row });
+
+        if (this.startCol === null) {
+          this.startCol = col;
+          this.startRow = row;
+        }
+
+        this.checkers.push(checker);
+        this.activeCheckerIndex = this.checkers.length - 1;
+        this.saveState(checker);
+        this.draw();
+        return checker;
+      }
+
+      addCheckerAtStart() {
+        if (this.startCol == null || this.startRow == null) return null;
+        return this.addChecker(this.startCol, this.startRow);
+      }
+
+      getActiveChecker() {
+        if (this.activeCheckerIndex == null) return null;
+        return this.checkers[this.activeCheckerIndex];
+      }
+
+      saveState(checker) {
+        checker.history.push({
+          col: checker.col,
+          row: checker.row,
+          arrowAngle: checker.arrowAngle,
+          lastDirection: checker.lastDirection,
+          pathPoints: checker.pathPoints.map((p) => ({ ...p })),
+        });
+      }
+
+      moveActive(dir) {
+        const checker = this.getActiveChecker();
+        if (!checker) return;
+        this.moveChecker(checker, dir);
+      }
+
+      undoActive() {
+        const checker = this.getActiveChecker();
+        if (!checker) return;
+        if (this.isAnimating) return;
+        if (!checker.history.length) return;
+
+        const prev = checker.history.pop();
+        checker.col = prev.col;
+        checker.row = prev.row;
+        checker.arrowAngle = prev.arrowAngle;
+        checker.lastDirection = prev.lastDirection;
+        checker.pathPoints = prev.pathPoints.map((p) => ({ ...p }));
+        this.draw();
+      }
+
+      moveChecker(checker, dir) {
+        if (this.isAnimating) return;
+
+        const prevDirection = checker.lastDirection;
+        let newDirection;
+        let newCol = checker.col;
+        let newRow = checker.row;
+
+        if (dir === "left") {
+          newCol -= 1;
+          newRow += 1;
+          newDirection = "up-left";
+        } else if (dir === "right") {
+          newCol += 1;
+          newRow += 1;
+          newDirection = "up-right";
+        } else return;
+
+        if (newCol < 0 || newCol >= this.cols || newRow < 0 || newRow >= this.rows)
+          return;
+
+        this.saveState(checker);
+
+        const rotate = prevDirection !== newDirection;
+        const startCol = checker.col;
+        const startRow = checker.row;
+        const startAngle = checker.arrowAngle;
+        const endCol = newCol;
+        const endRow = newRow;
+        const endAngle = rotate ? checker.arrowAngle + Math.PI / 2 : checker.arrowAngle;
+
+        this.currentAnimation = {
+          checker,
+          startCol,
+          startRow,
+          endCol,
+          endRow,
+          startAngle,
+          endAngle,
+          newDirection,
+          startTime: null,
+          duration: 300,
+        };
+        this.isAnimating = true;
+        requestAnimationFrame(this.stepAnimation.bind(this));
+      }
+
+      stepAnimation(timestamp) {
+        const anim = this.currentAnimation;
+        if (!anim) return;
+
+        if (anim.startTime === null) anim.startTime = timestamp;
+        const elapsed = timestamp - anim.startTime;
+        const t = Math.min(1, elapsed / anim.duration);
+
+        anim.checker.col = anim.startCol + (anim.endCol - anim.startCol) * t;
+        anim.checker.row = anim.startRow + (anim.endRow - anim.startRow) * t;
+        anim.checker.arrowAngle =
+          anim.startAngle + (anim.endAngle - anim.startAngle) * t;
+
+        this.draw();
+
+        if (t < 1) {
+          requestAnimationFrame(this.stepAnimation.bind(this));
+        } else {
+          anim.checker.col = anim.endCol;
+          anim.checker.row = anim.endRow;
+          anim.checker.arrowAngle = anim.endAngle;
+          anim.checker.lastDirection = anim.newDirection;
+          anim.checker.pathPoints.push({
+            kind: "cell",
+            col: anim.endCol,
+            row: anim.endRow,
+          });
+
+          this.isAnimating = false;
+          this.currentAnimation = null;
+          this.draw();
+        }
+      }
+
+      draw() {
+        this.clear();
+        this.drawGrid();
+        this.checkers.forEach((ch) => this.drawPath(ch));
+
+        if (this.isAnimating && this.currentAnimation) {
+          const moving = this.currentAnimation.checker;
+          const staticCheckers = this.checkers.filter((c) => c !== moving);
+          this.drawCheckersWithVectorSum(staticCheckers);
+          this.drawSingleChecker(moving, moving.arrowAngle, 1);
+        } else {
+          this.drawCheckersWithVectorSum(this.checkers);
+        }
+      }
+
+      clear() {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      }
+
+      drawGrid() {
+        const ctx = this.ctx;
+        const cs = this.cellSize;
+
+        for (let r = 0; r < this.rows; r++) {
+          for (let c = 0; c < this.cols; c++) {
+            const x = c * cs;
+            const y = this.canvas.height - (r + 1) * cs;
+            const dark = (r + c) % 2 === 0;
+            ctx.fillStyle = dark ? "#d8d8d8" : "#ffffff";
+            ctx.fillRect(x, y, cs, cs);
+          }
+        }
+      }
+
+      cellCenter(col, row) {
+        const cs = this.cellSize;
+        const x = (col + 0.5) * cs;
+        const y = this.canvas.height - (row + 0.5) * cs;
+        return { x, y };
+      }
+
+      drawPath(checker) {
+        const ctx = this.ctx;
+        ctx.beginPath();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#000000";
+
+        let lastX = null,
+          lastY = null;
+
+        for (let i = 0; i < checker.pathPoints.length; i++) {
+          const p = checker.pathPoints[i];
+          let px, py;
+
+          if (p.kind === "cell") {
+            const center = this.cellCenter(p.col, p.row);
+            px = center.x;
+            py = center.y;
+          } else {
+            px = p.x;
+            py = p.y;
+          }
+
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+
+          lastX = px;
+          lastY = py;
+        }
+
+        if (
+          this.isAnimating &&
+          this.currentAnimation &&
+          this.currentAnimation.checker === checker
+        ) {
+          const { x, y } = this.cellCenter(checker.col, checker.row);
+          if (lastX !== null) ctx.lineTo(x, y);
+        }
+
+        ctx.stroke();
+      }
+
+      drawCheckersWithVectorSum(checkersSubset) {
+        const byCell = new Map();
+
+        checkersSubset.forEach((ch) => {
+          const key = `${ch.col},${ch.row}`;
+          if (!byCell.has(key)) {
+            byCell.set(key, { col: ch.col, row: ch.row, checkers: [] });
+          }
+          byCell.get(key).checkers.push(ch);
+        });
+
+        for (const cell of byCell.values()) {
+          const list = cell.checkers;
+          if (list.length === 1) {
+            this.drawSingleChecker(list[0], list[0].arrowAngle, 1);
+          } else {
+            let vx = 0,
+              vy = 0;
+            list.forEach((ch) => {
+              vx += Math.sin(ch.arrowAngle);
+              vy -= Math.cos(ch.arrowAngle);
+            });
+            const len = Math.hypot(vx, vy) || 1;
+            const angle = Math.atan2(vx, -vy);
+            const factor = len;
+            this.drawCheckerAtCell(cell.col, cell.row, angle, factor);
+          }
+        }
+      }
+
+      drawSingleChecker(checker, angle, factor) {
+        this.drawCheckerAtCell(checker.col, checker.row, angle, factor);
+      }
+
+      drawCheckerAtCell(col, row, angle, factor) {
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(col, row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = "#333333";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#f5f5f5";
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+
+        const baseLen = radius * 0.9;
+        const len = baseLen * factor;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -len);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ff0000";
+        ctx.stroke();
+
+        ctx.restore();
+      }
+    }
+
+    const board1 = new FeynmanBoard("board-container-1", {
+      cols: 25,
+      rows: 20,
+      cellSize: 36,
+    });
+    const startCol1 = Math.floor(board1.cols / 2);
+    board1.addChecker(startCol1, 0);
+
+    const board2 = new FeynmanBoard("board-container-2", {
+      cols: 25,
+      rows: 20,
+      cellSize: 36,
+    });
+    const startCol2 = Math.floor(board2.cols / 2);
+    board2.addChecker(startCol2, 0);
+
+    // ====================== Board 3 (no absorbers) ==============================
+    class FeynmanProbBoard {
+      constructor(containerId, options = {}) {
+        this.cols = options.cols || 25;
+        this.rows = options.rows || 20;
+        this.cellSize = options.cellSize || 36;
+
+        const container = document.getElementById(containerId);
+        this.canvas = document.createElement("canvas");
+        this.canvas.width = this.cols * this.cellSize;
+        this.canvas.height = this.rows * this.cellSize;
+        container.appendChild(this.canvas);
+
+        this.ctx = this.canvas.getContext("2d");
+
+        this.startCol = Math.floor(this.cols / 2);
+        this.startRow = 0;
+
+        this.pathLines = [];
+        this.amplitudes = {};
+        this.currentTargetKey = null;
+        this.currentPaths = null;
+        this.currentPathIndex = 0;
+
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.stepIndex = 0;
+        this.isAnimating = false;
+
+        this.noPathMessage = null;
+
+        this.canvas.addEventListener("click", (e) => this.handleClick(e));
+
+        this.draw();
+      }
+
+      clear() {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      }
+
+      cellCenter(col, row) {
+        const cs = this.cellSize;
+        const x = (col + 0.5) * cs;
+        const y = this.canvas.height - (row + 0.5) * cs;
+        return { x, y };
+      }
+
+      drawGrid() {
+        const ctx = this.ctx;
+        const cs = this.cellSize;
+
+        const rowMax = new Array(this.rows).fill(0);
+        for (const key in this.amplitudes) {
+          const amp = this.amplitudes[key];
+          if (!amp.done) continue;
+          if (amp.prob > rowMax[amp.row]) rowMax[amp.row] = amp.prob;
+        }
+
+        for (let r = 0; r < this.rows; r++) {
+          for (let c = 0; c < this.cols; c++) {
+            const x = c * cs;
+            const y = this.canvas.height - (r + 1) * cs;
+            const key = `${c},${r}`;
+            const amp = this.amplitudes[key];
+
+            if (amp && amp.done && rowMax[r] > 0) {
+            const t = Math.min(1, amp.prob / rowMax[r]);
+            const pink = { r: 255, g: 182, b: 193 };  // #ffb6c1
+            const blue = { r: 173, g: 216, b: 255 };  // #add8ff
+            const rCol = Math.round(blue.r - t * (blue.r - pink.r));
+            const gCol = Math.round(blue.g - t * (blue.g - pink.g));
+            const bCol = Math.round(blue.b - t * (blue.b - pink.b));
+            ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+            } else {
+              // base checkerboard
+              const dark = (r + c) % 2 === 0;
+              ctx.fillStyle = dark ? "#d8d8d8" : "#ffffff";
+              // highlight start cell slightly darker blue-ish
+              if (r === this.startRow && c === this.startCol) {
+                ctx.fillStyle = "#b0c8ff";
+              }
+            }
+
+            ctx.fillRect(x, y, cs, cs);
+          }
+        }
+
+        ctx.font = `${Math.floor(this.cellSize * 0.3)}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (const key in this.amplitudes) {
+          const amp = this.amplitudes[key];
+          if (!amp.done) continue;
+          const { col, row } = amp;
+          const { x, y } = this.cellCenter(col, row);
+          ctx.fillStyle = "#000000";
+          ctx.fillText(amp.prob.toFixed(3), x, y);
+        }
+      }
+
+      drawPathLines() {
+        const ctx = this.ctx;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#000000";
+
+        this.pathLines.forEach((line) => {
+          const pts = line.points;
+          if (!pts.length) return;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x, pts[i].y);
+          }
+          ctx.stroke();
+        });
+      }
+
+      drawCheckerDisk(col, row) {
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(col, row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = "#333333";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#f5f5f5";
+        ctx.stroke();
+      }
+
+      drawArrowAtCell(col, row, angle, factor) {
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(col, row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+
+        const baseLen = radius * 0.9;
+        const len = baseLen * factor;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -len);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ff0000";
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      drawMovingChecker() {
+        if (!this.movingChecker) return;
+        const ch = this.movingChecker;
+        this.drawCheckerDisk(ch.col, ch.row);
+
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(ch.col, ch.row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(ch.arrowAngle);
+
+        const baseLen = radius * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -baseLen);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ff0000";
+        ctx.stroke();
+        ctx.restore();
+
+        const ctx2 = this.ctx;
+        ctx2.beginPath();
+        ctx2.lineWidth = 3;
+        ctx2.strokeStyle = "#000000";
+
+        let first = true;
+        let lastX = null,
+          lastY = null;
+        ch.pathPoints.forEach((p) => {
+          let px, py;
+          if (p.kind === "cell") {
+            const center = this.cellCenter(p.col, p.row);
+            px = center.x;
+            py = center.y;
+          } else {
+            px = p.x;
+            py = p.y;
+          }
+          if (first) {
+            ctx2.moveTo(px, py);
+            first = false;
+          } else {
+            ctx2.lineTo(px, py);
+          }
+          lastX = px;
+          lastY = py;
+        });
+        if (lastX !== null) {
+          const { x: cx, y: cy } = this.cellCenter(ch.col, ch.row);
+          ctx2.lineTo(cx, cy);
+        }
+        ctx2.stroke();
+      }
+
+      drawAmplitudeArrowForTarget() {
+        if (!this.currentTargetKey) return;
+        const amp = this.amplitudes[this.currentTargetKey];
+        if (!amp || amp.done) return;
+        const len = Math.hypot(amp.ax, amp.ay);
+        if (len === 0) return;
+        const angle = Math.atan2(amp.ax, -amp.ay);
+        this.drawCheckerDisk(amp.col, amp.row);
+        this.drawArrowAtCell(amp.col, amp.row, angle, len);
+      }
+
+      drawNoPathMessage() {
+        if (!this.noPathMessage) return;
+        const ctx = this.ctx;
+        const { x, y, text } = this.noPathMessage;
+        ctx.save();
+        ctx.fillStyle = "rgba(0,0,0,0.85)";
+        ctx.font = "14px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(text, x, y - this.cellSize * 0.2);
+        ctx.restore();
+      }
+
+      draw() {
+        this.clear();
+        this.drawGrid();
+        this.drawPathLines();
+        this.drawAmplitudeArrowForTarget();
+        this.drawMovingChecker();
+        this.drawNoPathMessage();
+      }
+
+      handleClick(event) {
+        if (this.isAnimating) return;
+
+        const rect = this.canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+
+        const col = Math.floor(x / this.cellSize);
+        const rowFromTop = Math.floor(y / this.cellSize);
+        const row = this.rows - 1 - rowFromTop;
+
+        if (row <= 0) return;
+
+        const paths = this.generatePathsTo(col, row);
+
+        if (!paths.length) {
+          const center = this.cellCenter(col, row);
+          this.noPathMessage = {
+            x: center.x,
+            y: center.y,
+            text: "No paths",
+          };
+          this.draw();
+          setTimeout(() => {
+            this.noPathMessage = null;
+            this.draw();
+          }, 900);
+          return;
+        }
+
+        const key = `${col},${row}`;
+
+        this.pathLines = this.pathLines.filter((line) => line.targetKey !== key);
+
+        this.amplitudes[key] = {
+          ax: 0,
+          ay: 0,
+          prob: 0,
+          done: false,
+          col,
+          row,
+        };
+        this.currentTargetKey = key;
+        this.currentPaths = paths;
+        this.currentPathIndex = 0;
+
+        this.startNextPath();
+      }
+
+      generatePathsTo(col, row) {
+        const steps = row;
+        const delta = col - this.startCol;
+        const R = (steps + delta) / 2;
+        const L = (steps - delta) / 2;
+
+        if (!Number.isInteger(R) || !Number.isInteger(L) || R < 0 || L < 0)
+          return [];
+
+        const results = [];
+        const moves = [];
+
+        const dfs = (pos, rUsed, lUsed) => {
+          const idx = rUsed + lUsed;
+          if (idx === steps) {
+            results.push(moves.slice());
+            return;
+          }
+          if (rUsed < R) {
+            moves.push("R");
+            dfs(pos + 1, rUsed + 1, lUsed);
+            moves.pop();
+          }
+          if (lUsed < L) {
+            moves.push("L");
+            dfs(pos - 1, rUsed, lUsed + 1);
+            moves.pop();
+          }
+        };
+
+        dfs(this.startCol, 0, 0);
+        return results;
+      }
+
+      startNextPath() {
+        if (!this.currentPaths) return;
+
+        if (this.currentPathIndex >= this.currentPaths.length) {
+          const amp = this.amplitudes[this.currentTargetKey];
+          const steps = amp.row;
+          const norm = Math.pow(2, steps / 2);
+          const axn = amp.ax / norm;
+          const ayn = amp.ay / norm;
+          amp.ax = axn;
+          amp.ay = ayn;
+          amp.prob = axn * axn + ayn * ayn;
+          amp.done = true;
+
+          this.pathLines = [];
+          this.movingChecker = null;
+          this.stepAnim = null;
+          this.isAnimating = false;
+          this.currentPaths = null;
+          this.currentTargetKey = null;
+          this.draw();
+          return;
+        }
+
+        const moves = this.currentPaths[this.currentPathIndex];
+        this.currentPathIndex += 1;
+
+        const cs = this.cellSize;
+        const startCenter = this.cellCenter(this.startCol, this.startRow);
+        const outsideX = startCenter.x - 3 * cs;
+        const outsideY = startCenter.y + 3 * cs;
+
+        this.movingChecker = {
+          col: this.startCol,
+          row: this.startRow,
+          arrowAngle: 0,
+          lastDirection: "up-right",
+          pathPoints: [
+            { kind: "pixel", x: outsideX, y: outsideY },
+            { kind: "cell", col: this.startCol, row: this.startRow },
+          ],
+          moves,
+        };
+
+        this.stepIndex = 0;
+        this.prepareNextStep();
+        this.isAnimating = true;
+        requestAnimationFrame(this.stepAnimation.bind(this));
+      }
+
+      prepareNextStep() {
+        const ch = this.movingChecker;
+        if (!ch) return;
+
+        if (this.stepIndex >= ch.moves.length) {
+          this.finishCurrentPath();
+          return;
+        }
+
+        const dirChar = ch.moves[this.stepIndex];
+        const dir = dirChar === "L" ? "left" : "right";
+
+        const prevDirection = ch.lastDirection;
+        let newDirection;
+        let endCol = ch.col;
+        let endRow = ch.row;
+
+        if (dir === "left") {
+          endCol -= 1;
+          endRow += 1;
+          newDirection = "up-left";
+        } else {
+          endCol += 1;
+          endRow += 1;
+          newDirection = "up-right";
+        }
+
+        const rotate = prevDirection !== newDirection;
+        const startCol = ch.col;
+        const startRow = ch.row;
+        const startAngle = ch.arrowAngle;
+        const endAngle = rotate ? ch.arrowAngle + Math.PI / 2 : ch.arrowAngle;
+
+        this.stepAnim = {
+          startCol,
+          startRow,
+          endCol,
+          endRow,
+          startAngle,
+          endAngle,
+          newDirection,
+          startTime: null,
+          duration: 200,
+        };
+      }
+
+      finishCurrentStep() {
+        const ch = this.movingChecker;
+        if (!ch || !this.stepAnim) return;
+        const a = this.stepAnim;
+
+        ch.col = a.endCol;
+        ch.row = a.endRow;
+        ch.arrowAngle = a.endAngle;
+        ch.lastDirection = a.newDirection;
+        ch.pathPoints.push({
+          kind: "cell",
+          col: a.endCol,
+          row: a.endRow,
+        });
+
+        this.stepIndex += 1;
+        if (this.stepIndex >= ch.moves.length) {
+          this.finishCurrentPath();
+        } else {
+          this.stepAnim = null;
+          this.prepareNextStep();
+        }
+      }
+
+      finishCurrentPath() {
+        const ch = this.movingChecker;
+        if (!ch) return;
+
+        const amp = this.amplitudes[this.currentTargetKey];
+        const angle = ch.arrowAngle;
+        amp.ax += Math.sin(angle);
+        amp.ay -= Math.cos(angle);
+
+        const points = ch.pathPoints.map((p) => {
+          if (p.kind === "cell") {
+            return this.cellCenter(p.col, p.row);
+          } else {
+            return { x: p.x, y: p.y };
+          }
+        });
+        this.pathLines.push({
+          targetKey: this.currentTargetKey,
+          points,
+        });
+
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.draw();
+        this.startNextPath();
+      }
+
+      stepAnimation(timestamp) {
+        if (!this.isAnimating || !this.stepAnim || !this.movingChecker) {
+          return;
+        }
+
+        if (this.stepAnim.startTime === null) {
+          this.stepAnim.startTime = timestamp;
+        }
+        const elapsed = timestamp - this.stepAnim.startTime;
+        const t = Math.min(1, elapsed / this.stepAnim.duration);
+
+        const a = this.stepAnim;
+        const ch = this.movingChecker;
+
+        ch.col = a.startCol + (a.endCol - a.startCol) * t;
+        ch.row = a.startRow + (a.endRow - a.startRow) * t;
+        ch.arrowAngle =
+          a.startAngle + (a.endAngle - a.startAngle) * t;
+
+        this.draw();
+
+        if (t < 1) {
+          requestAnimationFrame(this.stepAnimation.bind(this));
+        } else {
+          this.finishCurrentStep();
+          if (this.isAnimating) {
+            requestAnimationFrame(this.stepAnimation.bind(this));
+          }
+        }
+      }
+
+      computeAmplitudeAt(col, row) {
+        const cols = this.cols;
+        let right = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+        let left = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+
+        right[this.startCol].ax = Math.sin(0);
+        right[this.startCol].ay = -Math.cos(0);
+
+        for (let r = 0; r < row; r++) {
+          const nextRight = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+          const nextLeft = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+
+          for (let c = 0; c < cols; c++) {
+            const rV = right[c];
+            const lV = left[c];
+
+            if (rV.ax !== 0 || rV.ay !== 0) {
+              const nr = c + 1;
+              const nl = c - 1;
+
+              if (nr < cols) {
+                nextRight[nr].ax += rV.ax;
+                nextRight[nr].ay += rV.ay;
+              }
+              if (nl >= 0) {
+                const tx = rV.ay;
+                const ty = -rV.ax;
+                nextLeft[nl].ax += tx;
+                nextLeft[nl].ay += ty;
+              }
+            }
+
+            if (lV.ax !== 0 || lV.ay !== 0) {
+              const nl = c - 1;
+              const nr = c + 1;
+
+              if (nl >= 0) {
+                nextLeft[nl].ax += lV.ax;
+                nextLeft[nl].ay += lV.ay;
+              }
+              if (nr < cols) {
+                const tx = lV.ay;
+                const ty = -lV.ax;
+                nextRight[nr].ax += tx;
+                nextRight[nr].ay += ty;
+              }
+            }
+          }
+
+          right = nextRight;
+          left = nextLeft;
+        }
+
+        const ax = right[col].ax + left[col].ax;
+        const ay = right[col].ay + left[col].ay;
+        const norm = Math.pow(2, row / 2);
+        const axn = ax / norm;
+        const ayn = ay / norm;
+        const prob = axn * axn + ayn * ayn;
+        return { ax: axn, ay: ayn, prob };
+      }
+
+      computeAllProbabilities() {
+        this.pathLines = [];
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.currentPaths = null;
+        this.currentTargetKey = null;
+
+        const cols = this.cols;
+        const rows = this.rows;
+
+        let right = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+        let left = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+        right[this.startCol].ax = Math.sin(0);
+        right[this.startCol].ay = -Math.cos(0);
+
+        const raw = {};
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const ax = right[c].ax + left[c].ax;
+            const ay = right[c].ay + left[c].ay;
+            if (ax !== 0 || ay !== 0) {
+              raw[`${c},${r}`] = { ax, ay, row: r, col: c };
+            }
+          }
+
+          if (r === rows - 1) break;
+
+          const nextRight = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+          const nextLeft = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+
+          for (let c = 0; c < cols; c++) {
+            const rV = right[c];
+            const lV = left[c];
+
+            if (rV.ax !== 0 || rV.ay !== 0) {
+              const nr = c + 1;
+              const nl = c - 1;
+
+              if (nr < cols) {
+                nextRight[nr].ax += rV.ax;
+                nextRight[nr].ay += rV.ay;
+              }
+              if (nl >= 0) {
+                const tx = rV.ay;
+                const ty = -rV.ax;
+                nextLeft[nl].ax += tx;
+                nextLeft[nl].ay += ty;
+              }
+            }
+
+            if (lV.ax !== 0 || lV.ay !== 0) {
+              const nl = c - 1;
+              const nr = c + 1;
+
+              if (nl >= 0) {
+                nextLeft[nl].ax += lV.ax;
+                nextLeft[nl].ay += lV.ay;
+              }
+              if (nr < cols) {
+                const tx = lV.ay;
+                const ty = -lV.ax;
+                nextRight[nr].ax += tx;
+                nextRight[nr].ay += ty;
+              }
+            }
+          }
+
+          right = nextRight;
+          left = nextLeft;
+        }
+
+        this.amplitudes = {};
+        for (const key in raw) {
+          const { ax, ay, row, col } = raw[key];
+          const norm = Math.pow(2, row / 2);
+          const axn = ax / norm;
+          const ayn = ay / norm;
+          const prob = axn * axn + ayn * ayn;
+          this.amplitudes[key] = {
+            ax: axn,
+            ay: ayn,
+            prob,
+            done: true,
+            col,
+            row,
+          };
+        }
+
+        this.draw();
+      }
+
+      skipAnimation() {
+        if (!this.currentTargetKey) return;
+        const [col, row] = this.currentTargetKey.split(",").map(Number);
+        const res = this.computeAmplitudeAt(col, row);
+
+        this.amplitudes[this.currentTargetKey] = {
+          ax: res.ax,
+          ay: res.ay,
+          prob: res.prob,
+          done: true,
+          col,
+          row,
+        };
+
+        this.pathLines = [];
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.currentPaths = null;
+        this.currentTargetKey = null;
+        this.draw();
+      }
+    }
+
+    const board3 = new FeynmanProbBoard("board-container-3", {
+      cols: 25,
+      rows: 20,
+      cellSize: 36,
+    });
+
+    // ====================== Board 4 (with absorbers) ============================
+    class FeynmanProbBoardAbs {
+      constructor(containerId, options = {}) {
+        this.cols = options.cols || 25;
+        this.rows = options.rows || 20;
+        this.cellSize = options.cellSize || 36;
+
+        const container = document.getElementById(containerId);
+        this.canvas = document.createElement("canvas");
+        this.canvas.width = this.cols * this.cellSize;
+        this.canvas.height = this.rows * this.cellSize;
+        container.appendChild(this.canvas);
+
+        this.ctx = this.canvas.getContext("2d");
+
+        this.startCol = Math.floor(this.cols / 2);
+        this.startRow = 0;
+
+        this.pathLines = [];
+        this.amplitudes = {};
+        this.currentTargetKey = null;
+        this.currentPaths = null;
+        this.currentPathIndex = 0;
+
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.stepIndex = 0;
+        this.isAnimating = false;
+
+        this.noPathMessage = null;
+        this.absorbers = new Set(); // "col,row"
+
+        this.canvas.addEventListener("click", (e) => this.handleClick(e));
+        this.canvas.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          this.handleRightClick(e);
+        });
+
+        this.draw();
+      }
+
+      keyFor(col, row) {
+        return `${col},${row}`;
+      }
+
+      isAbsorber(col, row) {
+        return this.absorbers.has(this.keyFor(col, row));
+      }
+
+      handleRightClick(event) {
+        const rect = this.canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+               const y = event.clientY - rect.top;
+
+        const col = Math.floor(x / this.cellSize);
+        const rowFromTop = Math.floor(y / this.cellSize);
+        const row = this.rows - 1 - rowFromTop;
+
+        if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return;
+
+        const key = this.keyFor(col, row);
+        if (this.absorbers.has(key)) {
+          this.absorbers.delete(key);
+        } else {
+          this.absorbers.add(key);
+        }
+
+        this.pathLines = [];
+        this.amplitudes = {};
+        this.currentTargetKey = null;
+        this.currentPaths = null;
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.draw();
+      }
+
+      clear() {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      }
+
+      cellCenter(col, row) {
+        const cs = this.cellSize;
+        const x = (col + 0.5) * cs;
+        const y = this.canvas.height - (row + 0.5) * cs;
+        return { x, y };
+      }
+
+      drawGrid() {
+        const ctx = this.ctx;
+        const cs = this.cellSize;
+
+        const rowMax = new Array(this.rows).fill(0);
+        for (const key in this.amplitudes) {
+          const amp = this.amplitudes[key];
+          if (!amp.done) continue;
+          if (amp.prob > rowMax[amp.row]) rowMax[amp.row] = amp.prob;
+        }
+
+        for (let r = 0; r < this.rows; r++) {
+          for (let c = 0; c < this.cols; c++) {
+            const x = c * cs;
+            const y = this.canvas.height - (r + 1) * cs;
+            const key = `${c},${r}`;
+            const amp = this.amplitudes[key];
+
+            if (this.isAbsorber(c, r)) {
+              ctx.fillStyle = "#000000";
+            } else if (amp && amp.done && rowMax[r] > 0) {
+            const t = Math.min(1, amp.prob / rowMax[r]);
+            const pink = { r: 255, g: 182, b: 193 };  // #ffb6c1
+            const blue = { r: 173, g: 216, b: 255 };  // #add8ff
+            const rCol = Math.round(blue.r - t * (blue.r - pink.r));
+            const gCol = Math.round(blue.g - t * (blue.g - pink.g));
+            const bCol = Math.round(blue.b - t * (blue.b - pink.b));
+            ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+            } else {
+              const dark = (r + c) % 2 === 0;
+              ctx.fillStyle = dark ? "#d8d8d8" : "#ffffff";
+              if (r === this.startRow && c === this.startCol) {
+                ctx.fillStyle = "#b0c8ff"; // highlight start cell
+              }
+            }
+
+            ctx.fillRect(x, y, cs, cs);
+          }
+        }
+
+        ctx.font = `${Math.floor(this.cellSize * 0.3)}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (const key in this.amplitudes) {
+          const amp = this.amplitudes[key];
+          if (!amp.done) continue;
+          const { col, row } = amp;
+          if (this.isAbsorber(col, row)) continue;
+          const { x, y } = this.cellCenter(col, row);
+          ctx.fillStyle = "#000000";
+          ctx.fillText(amp.prob.toFixed(3), x, y);
+        }
+      }
+
+      drawPathLines() {
+        const ctx = this.ctx;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#000000";
+
+        this.pathLines.forEach((line) => {
+          const pts = line.points;
+          if (!pts.length) return;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x, pts[i].y);
+          }
+          ctx.stroke();
+        });
+      }
+
+      drawCheckerDisk(col, row) {
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(col, row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = "#333333";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#f5f5f5";
+        ctx.stroke();
+      }
+
+      drawArrowAtCell(col, row, angle, factor) {
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(col, row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+
+        const baseLen = radius * 0.9;
+        const len = baseLen * factor;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -len);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ff0000";
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      drawMovingChecker() {
+        if (!this.movingChecker) return;
+        const ch = this.movingChecker;
+        this.drawCheckerDisk(ch.col, ch.row);
+
+        const ctx = this.ctx;
+        const { x, y } = this.cellCenter(ch.col, ch.row);
+        const radius = this.cellSize * 0.35;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(ch.arrowAngle);
+
+        const baseLen = radius * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -baseLen);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ff0000";
+        ctx.stroke();
+        ctx.restore();
+
+        const ctx2 = this.ctx;
+        ctx2.beginPath();
+        ctx2.lineWidth = 3;
+        ctx2.strokeStyle = "#000000";
+
+        let first = true;
+        let lastX = null,
+          lastY = null;
+        ch.pathPoints.forEach((p) => {
+          let px, py;
+          if (p.kind === "cell") {
+            const center = this.cellCenter(p.col, p.row);
+            px = center.x;
+            py = center.y;
+          } else {
+            px = p.x;
+            py = p.y;
+          }
+          if (first) {
+            ctx2.moveTo(px, py);
+            first = false;
+          } else {
+            ctx2.lineTo(px, py);
+          }
+          lastX = px;
+          lastY = py;
+        });
+        if (lastX !== null) {
+          const { x: cx, y: cy } = this.cellCenter(ch.col, ch.row);
+          ctx2.lineTo(cx, cy);
+        }
+        ctx2.stroke();
+      }
+
+      drawAmplitudeArrowForTarget() {
+        if (!this.currentTargetKey) return;
+        const amp = this.amplitudes[this.currentTargetKey];
+        if (!amp || amp.done) return;
+        const len = Math.hypot(amp.ax, amp.ay);
+        if (len === 0) return;
+        const angle = Math.atan2(amp.ax, -amp.ay);
+        this.drawCheckerDisk(amp.col, amp.row);
+        this.drawArrowAtCell(amp.col, amp.row, angle, len);
+      }
+
+      drawNoPathMessage() {
+        if (!this.noPathMessage) return;
+        const ctx = this.ctx;
+        const { x, y, text } = this.noPathMessage;
+        ctx.save();
+        ctx.fillStyle = "rgba(0,0,0,0.85)";
+        ctx.font = "14px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(text, x, y - this.cellSize * 0.2);
+        ctx.restore();
+      }
+
+      draw() {
+        this.clear();
+        this.drawGrid();
+        this.drawPathLines();
+        this.drawAmplitudeArrowForTarget();
+        this.drawMovingChecker();
+        this.drawNoPathMessage();
+      }
+
+      handleClick(event) {
+        if (this.isAnimating) return;
+
+        const rect = this.canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+
+        const col = Math.floor(x / this.cellSize);
+        const rowFromTop = Math.floor(y / this.cellSize);
+        const row = this.rows - 1 - rowFromTop;
+
+        if (row <= 0) return;
+        if (this.isAbsorber(col, row)) return;
+
+        const paths = this.generatePathsTo(col, row);
+
+        if (!paths.length) {
+          const center = this.cellCenter(col, row);
+          this.noPathMessage = {
+            x: center.x,
+            y: center.y,
+            text: "No paths",
+          };
+          this.draw();
+          setTimeout(() => {
+            this.noPathMessage = null;
+            this.draw();
+          }, 900);
+          return;
+        }
+
+        const key = this.keyFor(col, row);
+
+        this.pathLines = this.pathLines.filter((line) => line.targetKey !== key);
+
+        this.amplitudes[key] = {
+          ax: 0,
+          ay: 0,
+          prob: 0,
+          done: false,
+          col,
+          row,
+        };
+        this.currentTargetKey = key;
+        this.currentPaths = paths;
+        this.currentPathIndex = 0;
+
+        this.startNextPath();
+      }
+
+      generatePathsTo(col, row) {
+        const steps = row;
+        const delta = col - this.startCol;
+        const R = (steps + delta) / 2;
+        const L = (steps - delta) / 2;
+
+        if (!Number.isInteger(R) || !Number.isInteger(L) || R < 0 || L < 0)
+          return [];
+
+        const results = [];
+        const moves = [];
+
+        const dfs = (pos, rUsed, lUsed) => {
+          const idx = rUsed + lUsed;
+          if (idx === steps) {
+            results.push(moves.slice());
+            return;
+          }
+          if (rUsed < R) {
+            moves.push("R");
+            dfs(pos + 1, rUsed + 1, lUsed);
+            moves.pop();
+          }
+          if (lUsed < L) {
+            moves.push("L");
+            dfs(pos - 1, rUsed, lUsed + 1);
+            moves.pop();
+          }
+        };
+
+        dfs(this.startCol, 0, 0);
+        return results;
+      }
+
+      startNextPath() {
+        if (!this.currentPaths) return;
+
+        if (this.currentPathIndex >= this.currentPaths.length) {
+          const amp = this.amplitudes[this.currentTargetKey];
+          const steps = amp.row;
+          const norm = Math.pow(2, steps / 2);
+          const axn = amp.ax / norm;
+          const ayn = amp.ay / norm;
+          amp.ax = axn;
+          amp.ay = ayn;
+          amp.prob = axn * axn + ayn * ayn;
+          amp.done = true;
+
+          this.pathLines = [];
+          this.movingChecker = null;
+          this.stepAnim = null;
+          this.isAnimating = false;
+          this.currentPaths = null;
+          this.currentTargetKey = null;
+          this.draw();
+          return;
+        }
+
+        const moves = this.currentPaths[this.currentPathIndex];
+        this.currentPathIndex += 1;
+
+        const cs = this.cellSize;
+        const startCenter = this.cellCenter(this.startCol, this.startRow);
+        const outsideX = startCenter.x - 3 * cs;
+        const outsideY = startCenter.y + 3 * cs;
+
+        this.movingChecker = {
+          col: this.startCol,
+          row: this.startRow,
+          arrowAngle: 0,
+          lastDirection: "up-right",
+          pathPoints: [
+            { kind: "pixel", x: outsideX, y: outsideY },
+            { kind: "cell", col: this.startCol, row: this.startRow },
+          ],
+          moves,
+        };
+
+        this.stepIndex = 0;
+        this.prepareNextStep();
+        this.isAnimating = true;
+        requestAnimationFrame(this.stepAnimation.bind(this));
+      }
+
+      prepareNextStep() {
+        const ch = this.movingChecker;
+        if (!ch) return;
+
+        if (this.stepIndex >= ch.moves.length) {
+          this.finishCurrentPath();
+          return;
+        }
+
+        const dirChar = ch.moves[this.stepIndex];
+        const dir = dirChar === "L" ? "left" : "right";
+
+        const prevDirection = ch.lastDirection;
+        let newDirection;
+        let endCol = ch.col;
+        let endRow = ch.row;
+
+        if (dir === "left") {
+          endCol -= 1;
+          endRow += 1;
+          newDirection = "up-left";
+        } else {
+          endCol += 1;
+          endRow += 1;
+          newDirection = "up-right";
+        }
+
+        const rotate = prevDirection !== newDirection;
+        const startCol = ch.col;
+        const startRow = ch.row;
+        const startAngle = ch.arrowAngle;
+        const endAngle = rotate ? ch.arrowAngle + Math.PI / 2 : ch.arrowAngle;
+
+        this.stepAnim = {
+          startCol,
+          startRow,
+          endCol,
+          endRow,
+          startAngle,
+          endAngle,
+          newDirection,
+          startTime: null,
+          duration: 200,
+        };
+      }
+
+      finishCurrentStep() {
+        const ch = this.movingChecker;
+        if (!ch || !this.stepAnim) return;
+        const a = this.stepAnim;
+
+        const newCol = a.endCol;
+        const newRow = a.endRow;
+
+        if (this.isAbsorber(newCol, newRow)) {
+          this.movingChecker = null;
+          this.stepAnim = null;
+          this.isAnimating = false;
+          this.draw();
+          this.startNextPath();
+          return;
+        }
+
+        ch.col = newCol;
+        ch.row = newRow;
+        ch.arrowAngle = a.endAngle;
+        ch.lastDirection = a.newDirection;
+        ch.pathPoints.push({
+          kind: "cell",
+          col: newCol,
+          row: newRow,
+        });
+
+        this.stepIndex += 1;
+        if (this.stepIndex >= ch.moves.length) {
+          this.finishCurrentPath();
+        } else {
+          this.stepAnim = null;
+          this.prepareNextStep();
+        }
+      }
+
+      finishCurrentPath() {
+        const ch = this.movingChecker;
+        if (!ch) return;
+
+        const amp = this.amplitudes[this.currentTargetKey];
+        const angle = ch.arrowAngle;
+        amp.ax += Math.sin(angle);
+        amp.ay -= Math.cos(angle);
+
+        const points = ch.pathPoints.map((p) => {
+          if (p.kind === "cell") {
+            return this.cellCenter(p.col, p.row);
+          } else {
+            return { x: p.x, y: p.y };
+          }
+        });
+        this.pathLines.push({
+          targetKey: this.currentTargetKey,
+          points,
+        });
+
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.draw();
+        this.startNextPath();
+      }
+
+      stepAnimation(timestamp) {
+        if (!this.isAnimating || !this.stepAnim || !this.movingChecker) {
+          return;
+        }
+
+        if (this.stepAnim.startTime === null) {
+          this.stepAnim.startTime = timestamp;
+        }
+        const elapsed = timestamp - this.stepAnim.startTime;
+        const t = Math.min(1, elapsed / this.stepAnim.duration);
+
+        const a = this.stepAnim;
+        const ch = this.movingChecker;
+
+        ch.col = a.startCol + (a.endCol - a.startCol) * t;
+        ch.row = a.startRow + (a.endRow - a.startRow) * t;
+        ch.arrowAngle =
+          a.startAngle + (a.endAngle - a.startAngle) * t;
+
+        this.draw();
+
+        if (t < 1) {
+          requestAnimationFrame(this.stepAnimation.bind(this));
+        } else {
+          this.finishCurrentStep();
+          if (this.isAnimating) {
+            requestAnimationFrame(this.stepAnimation.bind(this));
+          }
+        }
+      }
+
+      computeAmplitudeAt(col, row) {
+        const cols = this.cols;
+        let right = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+        let left = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+
+        right[this.startCol].ax = Math.sin(0);
+        right[this.startCol].ay = -Math.cos(0);
+
+        for (let r = 0; r < row; r++) {
+          const nextRight = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+          const nextLeft = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+
+          for (let c = 0; c < cols; c++) {
+            const rV = right[c];
+            const lV = left[c];
+
+            if (rV.ax !== 0 || rV.ay !== 0) {
+              const nr = c + 1;
+              const nl = c - 1;
+
+              if (nr < cols && !this.isAbsorber(nr, r + 1)) {
+                nextRight[nr].ax += rV.ax;
+                nextRight[nr].ay += rV.ay;
+              }
+              if (nl >= 0 && !this.isAbsorber(nl, r + 1)) {
+                const tx = rV.ay;
+                const ty = -rV.ax;
+                nextLeft[nl].ax += tx;
+                nextLeft[nl].ay += ty;
+              }
+            }
+
+            if (lV.ax !== 0 || lV.ay !== 0) {
+              const nl = c - 1;
+              const nr = c + 1;
+
+              if (nl >= 0 && !this.isAbsorber(nl, r + 1)) {
+                nextLeft[nl].ax += lV.ax;
+                nextLeft[nl].ay += lV.ay;
+              }
+              if (nr < cols && !this.isAbsorber(nr, r + 1)) {
+                const tx = lV.ay;
+                const ty = -lV.ax;
+                nextRight[nr].ax += tx;
+                nextRight[nr].ay += ty;
+              }
+            }
+          }
+
+          right = nextRight;
+          left = nextLeft;
+        }
+
+        const ax = right[col].ax + left[col].ax;
+        const ay = right[col].ay + left[col].ay;
+        const norm = Math.pow(2, row / 2);
+        const axn = ax / norm;
+        const ayn = ay / norm;
+        const prob = axn * axn + ayn * ayn;
+        return { ax: axn, ay: ayn, prob };
+      }
+
+      computeAllProbabilities() {
+        this.pathLines = [];
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.currentPaths = null;
+        this.currentTargetKey = null;
+
+        const cols = this.cols;
+        const rows = this.rows;
+
+        let right = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+        let left = Array.from({ length: cols }, () => ({ ax: 0, ay: 0 }));
+        right[this.startCol].ax = Math.sin(0);
+        right[this.startCol].ay = -Math.cos(0);
+
+        const raw = {};
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const ax = right[c].ax + left[c].ax;
+            const ay = right[c].ay + left[c].ay;
+            if ((ax !== 0 || ay !== 0) && !this.isAbsorber(c, r)) {
+              raw[this.keyFor(c, r)] = { ax, ay, row: r, col: c };
+            }
+          }
+
+          if (r === rows - 1) break;
+
+          const nextRight = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+          const nextLeft = Array.from({ length: cols }, () => ({
+            ax: 0,
+            ay: 0,
+          }));
+
+          for (let c = 0; c < cols; c++) {
+            const rV = right[c];
+            const lV = left[c];
+
+            if (rV.ax !== 0 || rV.ay !== 0) {
+              const nr = c + 1;
+              const nl = c - 1;
+
+              if (nr < cols && !this.isAbsorber(nr, r + 1)) {
+                nextRight[nr].ax += rV.ax;
+                nextRight[nr].ay += rV.ay;
+              }
+              if (nl >= 0 && !this.isAbsorber(nl, r + 1)) {
+                const tx = rV.ay;
+                const ty = -rV.ax;
+                nextLeft[nl].ax += tx;
+                nextLeft[nl].ay += ty;
+              }
+            }
+
+            if (lV.ax !== 0 || lV.ay !== 0) {
+              const nl = c - 1;
+              const nr = c + 1;
+
+              if (nl >= 0 && !this.isAbsorber(nl, r + 1)) {
+                nextLeft[nl].ax += lV.ax;
+                nextLeft[nl].ay += lV.ay;
+              }
+              if (nr < cols && !this.isAbsorber(nr, r + 1)) {
+                const tx = lV.ay;
+                const ty = -lV.ax;
+                nextRight[nr].ax += tx;
+                nextRight[nr].ay += ty;
+              }
+            }
+          }
+
+          right = nextRight;
+          left = nextLeft;
+        }
+
+        this.amplitudes = {};
+        for (const key in raw) {
+          const { ax, ay, row, col } = raw[key];
+          const norm = Math.pow(2, row / 2);
+          const axn = ax / norm;
+          const ayn = ay / norm;
+          const prob = axn * axn + ayn * ayn;
+          this.amplitudes[key] = {
+            ax: axn,
+            ay: ayn,
+            prob,
+            done: true,
+            col,
+            row,
+          };
+        }
+
+        this.draw();
+      }
+
+      skipAnimation() {
+        if (!this.currentTargetKey) return;
+        const [col, row] = this.currentTargetKey.split(",").map(Number);
+        if (this.isAbsorber(col, row)) return;
+        const res = this.computeAmplitudeAt(col, row);
+
+        this.amplitudes[this.currentTargetKey] = {
+          ax: res.ax,
+          ay: res.ay,
+          prob: res.prob,
+          done: true,
+          col,
+          row,
+        };
+
+        this.pathLines = [];
+        this.movingChecker = null;
+        this.stepAnim = null;
+        this.isAnimating = false;
+        this.currentPaths = null;
+        this.currentTargetKey = null;
+        this.draw();
+      }
+    }
+
+    const board4 = new FeynmanProbBoardAbs("board-container-4", {
+      cols: 25,
+      rows: 20,
+      cellSize: 36,
+    });
+
+    // ====================== Focus & keyboard ====================
+    const boards = [
+      { id: 1, type: "move", board: board1 },
+      { id: 2, type: "move", board: board2 },
+      { id: 3, type: "prob", board: board3 },
+      { id: 4, type: "probAbs", board: board4 },
+    ];
+    let focusIndex = 0;
+
+    function updateFocusBorders() {
+      boards.forEach((b, i) => {
+        const canvas = b.board.canvas;
+        if (i === focusIndex) canvas.classList.add("active-board");
+        else canvas.classList.remove("active-board");
+      });
+    }
+    updateFocusBorders();
+
+    boards.forEach((entry, idx) => {
+      entry.board.canvas.addEventListener("mousedown", () => {
+        focusIndex = idx;
+        updateFocusBorders();
+      });
+    });
+
+    window.addEventListener("keydown", (e) => {
+      const key = e.key.toLowerCase();
+      const current = boards[focusIndex];
+
+      if (key === "f") {
+        focusIndex = (focusIndex + 1) % boards.length;
+        updateFocusBorders();
+        const canvas = boards[focusIndex].board.canvas;
+        canvas.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+
+      if (key === "a" || key === "d" || key === "r" || key === "s") {
+        if (current.type === "move") {
+          if (key === "a") current.board.moveActive("left");
+          else if (key === "d") current.board.moveActive("right");
+          else if (key === "r") {
+            const dir = Math.random() < 0.5 ? "left" : "right";
+            current.board.moveActive(dir);
+          } else if (key === "s") current.board.undoActive();
+        }
+        return;
+      }
+
+      if (key === "w") {
+        if (current.board === board2) {
+          board2.addCheckerAtStart();
+        }
+        return;
+      }
+
+      if (key === "e") {
+        if (current.type === "prob" || current.type === "probAbs") {
+          current.board.computeAllProbabilities();
+        }
+        return;
+      }
+
+      if (key === "q") {
+        if (current.type === "prob" || current.type === "probAbs") {
+          current.board.skipAnimation();
+        }
+        return;
+      }
+    });
+  </script>
+</body>
+</html>
